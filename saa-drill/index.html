@@ -137,6 +137,16 @@ section.block > h2 .label{font-weight:400}
 .chip.rev{background:var(--warn-soft);color:var(--warn);border-color:transparent}
 .chip.multi{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:700}
 .qhead .grow{flex:1}
+.timer{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);padding:1px 6px;border-radius:6px}
+.timer.over{color:var(--warn);background:var(--warn-soft);font-weight:600}
+.talert{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:700;margin:-8px 0 12px}
+.tset{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:13px;color:var(--muted)}
+.tset .tsep{margin-left:8px}
+.tbtn{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700;color:var(--muted)}
+.tbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.tbtn:disabled{opacity:.4;cursor:default}
+.took{font-size:13px;color:var(--ink)}
+.took b{font-family:var(--mono)}
 .quit{background:none;border:1px solid var(--line);border-radius:8px;padding:2px 10px;font-size:13px;color:var(--muted)}
 .progress{height:4px;background:var(--surface-2);border-radius:2px;margin-bottom:16px;overflow:hidden}
 .progress i{display:block;height:100%;background:var(--accent);transition:width .3s}
@@ -243,6 +253,12 @@ section.block > h2 .label{font-weight:400}
         <button class="mode" id="mRev" data-mode="review"><strong>復習だけ</strong><span id="mRevSub">期限が来た問題のみ</span></button>
       </div>
       <label class="tog"><input type="checkbox" id="optFirst" checked><span>選択肢を見る前に、問題文から制約を2つ拾う</span></label>
+      <div class="tset" role="group" aria-label="タイマーの設定">
+        <span>タイマー</span>
+        <button class="tbtn" data-timer="on">オン</button><button class="tbtn" data-timer="off">オフ</button>
+        <span class="tsep">アラート</span>
+        <button class="tbtn" data-alert="60">60秒</button><button class="tbtn" data-alert="90">90秒</button><button class="tbtn" data-alert="120">120秒</button>
+      </div>
     </div>
 
     <section class="block">
@@ -287,9 +303,11 @@ section.block > h2 .label{font-weight:400}
       <span class="chip multi" id="qMulti" hidden></span>
       <span class="grow"></span>
       <span class="mono label" id="qCount"></span>
+      <span class="timer" id="qTimer" hidden>0:00</span>
       <button class="quit" id="quit">やめる</button>
     </div>
     <div class="progress"><i id="qBar"></i></div>
+    <div class="talert" id="qTalert" role="status" hidden></div>
     <div id="qBody">
       <p class="stem" id="qStem"></p>
       <div class="gate" id="qGate" hidden><b>選択肢を見る前に</b>問題文から制約を2つ拾ってみよう。声に出して言うと、飛びつき防止になるよ。</div>
@@ -1060,6 +1078,38 @@ const PREF = "saa-drill-optfirst";
 /* 単元モードの問題文：既定は長文（question_long）。短文を選んだときだけ question を出す */
 const LENKEY = "saa-drill-unitlen";
 function unitLen(){ try{ return localStorage.getItem(LENKEY)==="short" ? "short" : "long"; }catch(e){ return "long"; } }
+/* タイマー：問題を表示した時点から測り、回答で止める。既定はオン・90秒。音は鳴らさない */
+const TKEY = "saa-drill-timer", AKEY = "saa-drill-alertsec";
+function timerOn(){ try{ return localStorage.getItem(TKEY)!=="off"; }catch(e){ return true; } }
+function alertSec(){ try{ const v = +localStorage.getItem(AKEY); return [60,90,120].includes(v) ? v : 90; }catch(e){ return 90; } }
+const clock = s => Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+const alertText = sec => (sec===60 ? "1分" : sec===90 ? "1分半" : "2分")+"経過。迷ったら印をつけて次へ";
+let T = {start:0, id:0, alerted:false, took:null};
+function stopTimer(){ clearInterval(T.id); T.id = 0; }
+function startTimer(){
+  stopTimer();
+  const el = $("#qTimer"), al = $("#qTalert");
+  el.classList.remove("over"); al.hidden = true; T.alerted = false; T.took = null;
+  el.hidden = !timerOn();
+  if(!timerOn()) return;
+  T.start = Date.now();
+  const tick = () => {
+    const sec = (Date.now()-T.start)/1000;
+    el.textContent = clock(sec);
+    if(!T.alerted && sec >= alertSec()){
+      T.alerted = true;
+      el.classList.add("over");
+      al.textContent = alertText(alertSec()); al.hidden = false;
+      try{ if(navigator.vibrate) navigator.vibrate(150); }catch(e){}
+    }
+  };
+  tick(); T.id = setInterval(tick, 250);
+}
+function finishTimer(){
+  if(!T.id) return null;
+  stopTimer(); $("#qTalert").hidden = true;
+  return (Date.now()-T.start)/1000;
+}
 function optFirst(){ try{ return localStorage.getItem(PREF)!=="0"; }catch(e){ return true; } }
 const DOM = {1:{n:"セキュア",w:30},2:{n:"耐障害性",w:26},3:{n:"高性能",w:24},4:{n:"コスト最適化",w:20}};
 const IV = [0,1,3,7,14];                  // 箱ごとの次回までの日数（翌日→3日→7日→14日）
@@ -1232,6 +1282,8 @@ function renderHome(){
   }).join("");
   $("#optFirst").checked = optFirst();
   document.querySelectorAll(".len").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.len===unitLen())));
+  document.querySelectorAll("[data-timer]").forEach(b=>b.setAttribute("aria-pressed", String((b.dataset.timer==="on")===timerOn())));
+  document.querySelectorAll("[data-alert]").forEach(b=>{ b.setAttribute("aria-pressed", String(+b.dataset.alert===alertSec())); b.disabled = !timerOn(); });
 
   const start = new Date(); start.setHours(0,0,0,0);
   const counts = Array(7).fill(0);
@@ -1287,6 +1339,7 @@ function showQ(){
   $("#qExp").innerHTML = "";
   $("#qGate").hidden = sess.cur.revealed;
   $("#qOpts").hidden = !sess.cur.revealed;
+  startTimer();
   renderActions();
 }
 function reveal(){
@@ -1329,6 +1382,7 @@ function submit(){
   const chosen = [...c.sel].map(di=>c.perm[di]);
   c.correct = chosen.length===q.a.length && chosen.every(i=>q.a.includes(i));
   c.done = true;
+  const took = finishTimer();
   c.days = commit(q.id, c.correct, true, c.prev, true);
   $("#qBody").classList.add("answered");
   document.querySelectorAll("#qOpts .opt").forEach(b=>{
@@ -1351,6 +1405,7 @@ function submit(){
       <div class="card iso">${drawMap(q.m)}</div>
       <div class="card hook"><h4>試験での見分け方</h4><p>${esc(q.h)}</p></div>
     </div>`;
+  if(took!==null) $("#res").insertAdjacentHTML("beforeend", `<span class="took">かかった時間 <b>${clock(took)}</b></span>`);
   sess.results.push({q, correct:c.correct, days:c.days});
   renderActions();
   $("#res").scrollIntoView({behavior:"smooth", block:"start"});
@@ -1384,6 +1439,7 @@ function next(unsure){
   if(sess.i>=sess.list.length) finish(); else { showQ(); window.scrollTo(0,0); }
 }
 function finish(){
+  stopTimer();
   const r = sess.results, ok = r.filter(x=>x.correct).length;
   $("#dScore").textContent = ok+" / "+r.length;
   const due = dueList().length;
@@ -1531,6 +1587,8 @@ document.querySelectorAll(".exam").forEach(b=>b.addEventListener("click",()=>{
   try{ localStorage.setItem(EXAMKEY, EXAM); }catch(e){}
   renderHome();
 }));
+document.querySelectorAll("[data-timer]").forEach(b=>b.addEventListener("click",()=>{ try{ localStorage.setItem(TKEY, b.dataset.timer); }catch(e){} renderHome(); }));
+document.querySelectorAll("[data-alert]").forEach(b=>b.addEventListener("click",()=>{ try{ localStorage.setItem(AKEY, b.dataset.alert); }catch(e){} renderHome(); }));
 document.querySelectorAll(".len").forEach(b=>b.addEventListener("click",()=>{
   try{ localStorage.setItem(LENKEY, b.dataset.len); }catch(e){}
   renderHome();
@@ -1542,7 +1600,7 @@ $("#qActions").addEventListener("click",e=>{
   const b = e.target.closest("button"); if(!b) return;
   if(b.id==="aReveal") reveal(); else if(b.id==="aSubmit") submit(); else if(b.id==="aNext") next(false); else if(b.id==="aUnsure") next(true);
 });
-$("#quit").addEventListener("click",()=>{ sess=null; renderHome(); show("#home"); });
+$("#quit").addEventListener("click",()=>{ stopTimer(); sess=null; renderHome(); show("#home"); });
 $("#dHome").addEventListener("click",()=>{ renderHome(); show("#home"); });
 $("#dMore").addEventListener("click",()=>start("one", sess && sess.unit));
 let resetArm = 0;
