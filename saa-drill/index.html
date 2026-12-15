@@ -1205,12 +1205,20 @@ function dueList(pool){
   const now = Date.now();
   return (pool||BANK.filter(q=>examOf(q)===EXAM)).filter(q=>S.cards[q.id] && S.cards[q.id].due<=now).sort((a,b)=>S.cards[a.id].due-S.cards[b.id].due);
 }
+const FIRST_IDS = /^(M1|U1)-/;     // 未回答なら先に出す問題
 function buildSession(mode, unit){
   const size = {one:1,three:3,ten:10,review:10}[mode];
   const pool = unit ? BANK.filter(q=>inUnit(q, unit)) : BANK.filter(q=>examOf(q)===EXAM);
-  let list = dueList(pool).slice(0,size);
+  // まだ一度も解いていない M1-・U1- を最優先（並べ方だけ。出題日の決め方と記録はそのまま）
+  // 「復習だけ」は期限が来たものの中で先に出す
+  const now = Date.now();
+  const prio = pool.filter(q=>FIRST_IDS.test(q.id) && !(S.cards[q.id] && S.cards[q.id].n>0)
+      && (mode!=="review" || (S.cards[q.id] && S.cards[q.id].due<=now)))
+    .sort((a,b)=>((S.cards[a.id]||{}).due||now) - ((S.cards[b.id]||{}).due||now) || a.id.localeCompare(b.id));   // 出題日が早い順（まだ日付のない問題は「今」扱い）
+  let list = prio.slice(0,size);
+  list = list.concat(dueList(pool).filter(q=>!list.includes(q)).slice(0,size-list.length));
   if(mode!=="review"){
-    const fresh = pool.filter(q=>!S.cards[q.id]);
+    const fresh = pool.filter(q=>!S.cards[q.id] && !list.includes(q));
     while(list.length<size && fresh.length){
       const doms = [...new Set(fresh.map(q=>q.d))];
       const tot = doms.reduce((s,d)=>s+(DOM[d]?DOM[d].w:1),0);
